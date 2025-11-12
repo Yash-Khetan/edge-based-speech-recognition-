@@ -1,110 +1,3 @@
-# import librosa, librosa.display, matplotlib.pyplot as plt
-# import numpy as np, glob
-
-# on_files = glob.glob("./recordings/on/*.wav")[:5]
-# off_files = glob.glob("./recordings/off/*.wav")[:5]
-
-# # Load one file
-# y, sr = librosa.load(on_files[0], sr=44100)
-# print("Sample rate:", sr, "Duration:", len(y)/sr, "seconds")
-
-# # Plot waveform
-# # plt.figure(figsize=(8, 3))
-# # librosa.display.waveshow(y, sr=sr)
-# # plt.title("Waveform of 'ON'")
-# # plt.show()
-
-
-# y_trimmed, _ = librosa.effects.trim(y, top_db=40)
-# y_norm = y_trimmed / np.max(np.abs(y_trimmed))  # normalize amplitude
-
-# # print("Original length:", len(y))
-# # print("Trimmed length:", len(y_trimmed))
-
-
-# # plot before and after
-
-# # plt.figure(figsize=(8,4))
-# # plt.subplot(2,1,1)
-# # librosa.display.waveshow(y, sr=sr)
-# # plt.title("Original with silence")
-# # plt.subplot(2,1,2)
-# # librosa.display.waveshow(y_norm, sr=sr)
-# # plt.title("Trimmed & normalized")
-# # plt.tight_layout()
-# # plt.show()
-
-
-# def extract_features(y, sr):
-#     if len(y) == 0 or np.all(y == 0):
-#         return np.zeros(8)  # same dimension as feature vector
-#     zcr = np.mean(librosa.feature.zero_crossing_rate(y))
-#     centroid = np.mean(librosa.feature.spectral_centroid(y=y, sr=sr))
-#     energy = np.mean(librosa.feature.rms(y=y))
-#     mfccs = np.mean(librosa.feature.mfcc(y=y, sr=sr, n_mfcc=5), axis=1)
-#     return np.hstack([zcr, centroid, energy, mfccs])
-
-# feat_on = [extract_features(librosa.load(f, sr=16000)[0], 16000) for f in on_files]
-# feat_off = [extract_features(librosa.load(f, sr=16000)[0], 16000) for f in off_files]
-
-# # plotting to compare features
-# # plt.scatter([f[1] for f in feat_on], [f[2] for f in feat_on], label="ON", color='green')
-# # plt.scatter([f[1] for f in feat_off], [f[2] for f in feat_off], label="OFF", color='red')
-# # plt.xlabel("Spectral Centroid")
-# # plt.ylabel("Energy")
-# # plt.legend()
-# # plt.title("Feature space: ON vs OFF")
-# # plt.show()
-
-
-# ref_on = np.mean(feat_on, axis=0)
-# ref_off = np.mean(feat_off, axis=0)
-
-# # plt.bar(range(len(ref_on)), ref_on, label='ON', alpha=0.6)
-# # plt.bar(range(len(ref_off)), ref_off, label='OFF', alpha=0.6)
-# # plt.legend(); plt.title("Mean Feature Vectors (ON vs OFF)")
-# # plt.show()
-
-# from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
-
-# test_on = glob.glob("./recordings/on/*.wav")[10:20]
-# test_off = glob.glob("./recordings/off/*.wav")[10:20]
-
-# y_true, y_pred = [], []
-
-# for f in test_on + test_off:
-#     y, sr = librosa.load(f, sr=16000)
-#     feat = extract_features(y, sr)
-#     dist_on = np.linalg.norm(feat - ref_on)
-#     dist_off = np.linalg.norm(feat - ref_off)
-#     pred = "on" if dist_on < dist_off else "off"
-#     y_pred.append(pred)
-#     y_true.append("on" if "on" in f else "off")
-
-
-# print("Test on files:", len(test_on))
-# print("Test off files:", len(test_off))
-# print("Total predictions:", len(y_pred))
-# print("Total true labels:", len(y_true))
-# print("Accuracy:", np.mean(np.array(y_true)==np.array(y_pred)))
-
-# # visualize confusion matrix
-# cm = confusion_matrix(y_true, y_pred, labels=["on", "off"])
-# # ConfusionMatrixDisplay(cm, display_labels=["on", "off"]).plot(cmap='Greens')
-# # plt.title("Confusion Matrix")
-# # plt.show()
-
-
-# import matplotlib.patches as patches
-# cmd = "on" if np.random.rand() > 0.5 else "off" 
-# fig, ax = plt.subplots()
-# color = 'yellow' if cmd=='on' else 'gray'
-# circle = patches.Circle((0.5, 0.5), 0.3, color=color)
-# ax.add_patch(circle)
-# ax.axis('off')
-# plt.title(f"LED Status: {cmd.upper()}")
-# plt.show()
-
 import numpy as np
 import librosa
 import os
@@ -112,274 +5,305 @@ import sounddevice as sd
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 import time
+from sklearn.svm import SVC
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import cross_val_score
+import joblib
 
-# Force CPU-only (faster on laptop without GPU)
-os.environ['CUDA_VISIBLE_DEVICES'] = '-1'
+print("🚀 SVM Voice-Controlled LED (Simple & Fast)")
+print("="*60)
 
-from tensorflow import keras
-from tensorflow.keras import layers
-import tensorflow as tf
+# === Configuration ===
+SR = 22050  # Lower sample rate = faster processing
+DURATION = 1.5
+N_MFCC = 13  # Standard for speech recognition
 
-# Optimize for CPU
-tf.config.threading.set_inter_op_parallelism_threads(4)
-tf.config.threading.set_intra_op_parallelism_threads(4)
+# === Feature Extraction ===
+def extract_features(file_path):
+    """Extract MFCC features from audio file"""
+    try:
+        # Load audio
+        y, sr = librosa.load(file_path, sr=SR, duration=DURATION)
+        
+        # Remove silence
+        y_trimmed, _ = librosa.effects.trim(y, top_db=20)
+        
+        if len(y_trimmed) < sr * 0.2:  # Too short
+            return None
+        
+        # Extract MFCCs (Mel-frequency cepstral coefficients)
+        mfcc = librosa.feature.mfcc(y=y_trimmed, sr=sr, n_mfcc=N_MFCC)
+        
+        # Statistical features: mean, std, min, max
+        mfcc_mean = np.mean(mfcc, axis=1)
+        mfcc_std = np.std(mfcc, axis=1)
+        mfcc_min = np.min(mfcc, axis=1)
+        mfcc_max = np.max(mfcc, axis=1)
+        
+        # Combine into feature vector
+        features = np.concatenate([mfcc_mean, mfcc_std, mfcc_min, mfcc_max])
+        
+        return features
+        
+    except Exception as e:
+        print(f"Error extracting features from {file_path}: {e}")
+        return None
 
-print("🖥️  Running on CPU (optimized for your laptop)")
-print(f"Available CPU threads: {tf.config.threading.get_inter_op_parallelism_threads()}")
+def extract_features_from_audio(audio_data, sr):
+    """Extract features from live audio (numpy array)"""
+    try:
+        # Remove silence
+        y_trimmed, _ = librosa.effects.trim(audio_data, top_db=20)
+        
+        if len(y_trimmed) < sr * 0.2:
+            return None
+        
+        # Extract MFCCs
+        mfcc = librosa.feature.mfcc(y=y_trimmed, sr=sr, n_mfcc=N_MFCC)
+        
+        # Statistical features
+        mfcc_mean = np.mean(mfcc, axis=1)
+        mfcc_std = np.std(mfcc, axis=1)
+        mfcc_min = np.min(mfcc, axis=1)
+        mfcc_max = np.max(mfcc, axis=1)
+        
+        features = np.concatenate([mfcc_mean, mfcc_std, mfcc_min, mfcc_max])
+        
+        return features
+        
+    except Exception as e:
+        print(f"Error: {e}")
+        return None
 
-# === Data Preparation ===
-def create_spectrogram(file_path, target_length=44100):
-    """Convert audio to mel spectrogram"""
-    y, sr = librosa.load(file_path, sr=44100, duration=1.5)
-    y_trimmed, _ = librosa.effects.trim(y, top_db=20)
+# === Load Training Data ===
+def load_training_data():
+    """Load and extract features from training files"""
+    X_train = []
+    y_train = []
     
-    # Pad/trim to fixed length
-    if len(y_trimmed) < target_length:
-        y_trimmed = np.pad(y_trimmed, (0, target_length - len(y_trimmed)))
-    else:
-        y_trimmed = y_trimmed[:target_length]
-    
-    # Smaller spectrogram (faster processing)
-    mel_spec = librosa.feature.melspectrogram(
-        y=y_trimmed, sr=sr, n_mels=32, fmax=8000, n_fft=512
-    )
-    mel_spec_db = librosa.power_to_db(mel_spec, ref=np.max)
-    return mel_spec_db
-
-def load_data():
-    """Load training data"""
-    X_train, y_train = [], []
+    print("\n📂 Loading training data...")
     
     # Load 'on' samples
     on_path = "./recordings/on"
+    on_count = 0
     if os.path.exists(on_path):
         for file in os.listdir(on_path):
             if file.endswith(".wav"):
-                try:
-                    spec = create_spectrogram(os.path.join(on_path, file))
-                    X_train.append(spec)
+                features = extract_features(os.path.join(on_path, file))
+                if features is not None:
+                    X_train.append(features)
                     y_train.append(1)
-                except Exception as e:
-                    print(f"Error loading {file}: {e}")
+                    on_count += 1
     
     # Load 'off' samples
     off_path = "./recordings/off"
+    off_count = 0
     if os.path.exists(off_path):
         for file in os.listdir(off_path):
             if file.endswith(".wav"):
-                try:
-                    spec = create_spectrogram(os.path.join(off_path, file))
-                    X_train.append(spec)
+                features = extract_features(os.path.join(off_path, file))
+                if features is not None:
+                    X_train.append(features)
                     y_train.append(0)
-                except Exception as e:
-                    print(f"Error loading {file}: {e}")
+                    off_count += 1
     
-    if len(X_train) < 6:
-        print("\n⚠️  WARNING: Not enough training data!")
-        print(f"Found only {len(X_train)} samples")
-        print("Record at least 5 samples each of 'on' and 'off'")
+    print(f"✅ Loaded {on_count} 'on' samples")
+    print(f"✅ Loaded {off_count} 'off' samples")
+    print(f"📊 Total: {len(X_train)} samples")
+    
+    if len(X_train) < 4:
+        print("\n⚠️ ERROR: Need at least 4 total samples (2 per word minimum)")
         return None, None
     
-    X_train = np.array(X_train)[..., np.newaxis]
+    X_train = np.array(X_train)
     y_train = np.array(y_train)
     
-    # Normalize
-    mean = np.mean(X_train)
-    std = np.std(X_train)
-    X_train = (X_train - mean) / (std + 1e-8)
-    
-    return X_train, y_train, mean, std
+    return X_train, y_train
 
-# === Lightweight CNN Model (CPU-optimized) ===
-def build_lightweight_model(input_shape):
-    """Smaller, faster model for CPU"""
-    model = keras.Sequential([
-        # First conv block - fewer filters
-        layers.Conv2D(16, (3, 3), activation='relu', input_shape=input_shape),
-        layers.MaxPooling2D((2, 2)),
-        layers.Dropout(0.2),
-        
-        # Second conv block
-        layers.Conv2D(32, (3, 3), activation='relu'),
-        layers.MaxPooling2D((2, 2)),
-        layers.Dropout(0.2),
-        
-        # Dense layers
-        layers.Flatten(),
-        layers.Dense(32, activation='relu'),
-        layers.Dropout(0.3),
-        layers.Dense(1, activation='sigmoid')
-    ])
+# === Train SVM Model ===
+def train_svm(X_train, y_train):
+    """Train SVM classifier"""
+    print("\n🧠 Training SVM model...")
+    start_time = time.time()
     
-    # Use Adam with good learning rate
-    model.compile(
-        optimizer=keras.optimizers.Adam(learning_rate=0.001),
-        loss='binary_crossentropy',
-        metrics=['accuracy']
+    # Normalize features
+    scaler = StandardScaler()
+    X_scaled = scaler.fit_transform(X_train)
+    
+    # Train SVM with RBF kernel
+    model = SVC(
+        kernel='rbf',
+        C=10,
+        gamma='scale',
+        probability=True  # Enable probability estimates
     )
+    model.fit(X_scaled, y_train)
     
-    return model
+    train_time = time.time() - start_time
+    
+    # Cross-validation score
+    if len(X_train) >= 5:
+        cv_scores = cross_val_score(model, X_scaled, y_train, cv=min(3, len(X_train)//2))
+        print(f"✅ Training completed in {train_time:.2f} seconds")
+        print(f"📊 Cross-validation accuracy: {np.mean(cv_scores):.1%} (+/- {np.std(cv_scores):.1%})")
+    else:
+        print(f"✅ Training completed in {train_time:.2f} seconds")
+        print(f"⚠️ Too few samples for cross-validation")
+    
+    # Training accuracy
+    train_accuracy = model.score(X_scaled, y_train)
+    print(f"📈 Training accuracy: {train_accuracy:.1%}")
+    
+    return model, scaler
 
-# === Load and Train ===
-print("\n📂 Loading training data...")
-result = load_data()
+# === Voice Activity Detection ===
+def has_speech(audio, sr):
+    """Simple speech detection - LESS STRICT"""
+    rms = np.sqrt(np.mean(audio**2))
+    if rms < 0.005:  # LOWERED threshold
+        return False
+    
+    # Check for sustained energy - LESS STRICT
+    energy = librosa.feature.rms(y=audio, frame_length=2048, hop_length=512)[0]
+    high_energy_ratio = np.sum(energy > np.mean(energy) * 0.2) / len(energy)
+    
+    return high_energy_ratio > 0.1  # LOWERED threshold
 
-if result[0] is None:
+# === Real-time Prediction ===
+def predict_from_mic(model, scaler):
+    """Record audio and predict"""
+    # Record
+    recording = sd.rec(int(DURATION * SR), samplerate=SR, channels=1, dtype='float32')
+    sd.wait()
+    audio = np.squeeze(recording)
+    
+    # Check for speech
+    if not has_speech(audio, SR):
+        return "silence", 0.5
+    
+    # Extract features
+    features = extract_features_from_audio(audio, SR)
+    
+    if features is None:
+        return "silence", 0.5
+    
+    # Normalize and predict
+    features_scaled = scaler.transform([features])
+    
+    # Get prediction and confidence
+    prediction = model.predict(features_scaled)[0]
+    probabilities = model.predict_proba(features_scaled)[0]
+    confidence = np.max(probabilities)
+    
+    # Uncertainty threshold - MORE LENIENT
+    if confidence < 0.5:  # LOWERED from 0.6
+        return "uncertain", confidence
+    
+    return ("on" if prediction == 1 else "off"), confidence
+
+# === Main Program ===
+
+# Load data
+X_train, y_train = load_training_data()
+
+if X_train is None:
+    print("\n❌ Cannot proceed without training data!")
     exit(1)
 
-X_train, y_train, mean_val, std_val = result
+print(f"\n📊 Feature vector size: {X_train.shape[1]} dimensions")
 
-print(f"\n✅ Loaded {len(X_train)} samples:")
-print(f"   'on' samples: {np.sum(y_train == 1)}")
-print(f"   'off' samples: {np.sum(y_train == 0)}")
-print(f"   Input shape: {X_train.shape[1:]}")
+# Train model
+model, scaler = train_svm(X_train, y_train)
 
-# Build model
-model = build_lightweight_model(X_train.shape[1:])
-print("\n🧠 Model Architecture:")
-model.summary()
-
-# Train
-print("\n🚀 Training model on CPU...")
-print("(This will take 2-5 minutes on your i5 laptop)")
-
-start_time = time.time()
-
-history = model.fit(
-    X_train, y_train,
-    epochs=30,  # Reduced epochs for faster training
-    batch_size=2,
-    validation_split=0.15,
-    verbose=1
-)
-
-train_time = time.time() - start_time
-print(f"\n✅ Training completed in {train_time:.1f} seconds!")
-print(f"Final accuracy: {history.history['accuracy'][-1]:.2%}")
-
-# === Real-time Prediction (Optimized) ===
-def predict_from_mic(model, mean_val, std_val, duration=1.2, sr=16000):
-    """Fast prediction optimized for CPU"""
-    # Record
-    recording = sd.rec(int(duration * sr), samplerate=sr, channels=1, dtype='float32')
-    sd.wait()
-    y = np.squeeze(recording)
-    
-    # Quick silence check
-    rms = np.sqrt(np.mean(y**2))
-    if rms < 0.008:
-        return "silence", 0.5
-    
-    # Trim
-    y_trimmed, _ = librosa.effects.trim(y, top_db=20)
-    if len(y_trimmed) < sr * 0.2:
-        return "silence", 0.5
-    
-    # Pad/trim
-    target_length = 16000
-    if len(y_trimmed) < target_length:
-        y_trimmed = np.pad(y_trimmed, (0, target_length - len(y_trimmed)))
-    else:
-        y_trimmed = y_trimmed[:target_length]
-    
-    # Create spectrogram (same as training)
-    mel_spec = librosa.feature.melspectrogram(
-        y=y_trimmed, sr=sr, n_mels=32, fmax=8000, n_fft=512
-    )
-    mel_spec_db = librosa.power_to_db(mel_spec, ref=np.max)
-    
-    # Normalize with training stats
-    mel_spec_db = (mel_spec_db - mean_val) / (std_val + 1e-8)
-    mel_spec_db = mel_spec_db[np.newaxis, ..., np.newaxis]
-    
-    # Predict (fast on CPU)
-    pred_prob = model.predict(mel_spec_db, verbose=0)[0][0]
-    
-    # Confidence threshold
-    if 0.35 < pred_prob < 0.65:
-        return "uncertain", pred_prob
-    
-    return ("on" if pred_prob > 0.5 else "off"), pred_prob
-
-# === Visualization ===
-fig, ax = plt.subplots(figsize=(8, 6))
+# === Visualization Setup ===
+fig, ax = plt.subplots(figsize=(10, 7))
 ax.set_xlim(0, 1)
 ax.set_ylim(0, 1)
 ax.axis('off')
 
-circle = patches.Circle((0.5, 0.6), 0.25, color='gray', ec='black', linewidth=3)
+circle = patches.Circle((0.5, 0.65), 0.28, color='gray', ec='black', linewidth=4)
 ax.add_patch(circle)
 
-txt_status = ax.text(0.5, 0.2, "LED: OFF", ha='center', fontsize=20, weight='bold')
-txt_confidence = ax.text(0.5, 0.1, "", ha='center', fontsize=12, color='blue')
-txt_info = ax.text(0.5, 0.05, "Running on CPU", ha='center', fontsize=10, color='gray')
+txt_status = ax.text(0.5, 0.25, "LED: OFF", ha='center', fontsize=28, weight='bold', color='red')
+txt_confidence = ax.text(0.5, 0.15, "", ha='center', fontsize=14, color='blue')
+txt_buffer = ax.text(0.5, 0.08, "", ha='center', fontsize=12, color='green')
+txt_info = ax.text(0.5, 0.02, f"SVM Model | SR: {SR}Hz", 
+                   ha='center', fontsize=10, color='gray')
 
 plt.ion()
 plt.show()
 
 led_state = "off"
-prediction_buffer = []
+# NO BUFFER - INSTANT RESPONSE
 
-print("\n" + "="*60)
-print("🎛️  CNN VOICE-CONTROLLED LED (CPU Optimized)")
-print("="*60)
-print("✅ Model trained successfully!")
-print("🎤 Say 'ON' or 'OFF' clearly into your microphone")
-print("⚡ Running smooth on your i5 13th gen CPU")
-print("="*60 + "\n")
+print("\n" + "="*70)
+print("🎙️  SVM VOICE-CONTROLLED LED - READY!")
+print("="*70)
+print("✅ Model trained with SVM (super fast!)")
+print("🎤 Speak clearly: 'ON' or 'OFF'")
+print("⚡ INSTANT MODE - No buffering!")
+print("🔊 Make sure your microphone is working!")
+print("="*70 + "\n")
 
 try:
     inference_times = []
     
     while True:
+        print("🎤 Listening...", end=" ", flush=True)
         start = time.time()
-        pred, confidence = predict_from_mic(model, mean_val, std_val, duration=1.2)
+        
+        pred, confidence = predict_from_mic(model, scaler)
         inference_time = time.time() - start
         inference_times.append(inference_time)
         
+        # Handle prediction - INSTANT, NO BUFFER
         if pred in ["on", "off"]:
-            prediction_buffer.append(pred)
-            if len(prediction_buffer) > 2:
-                prediction_buffer.pop(0)
-        
-        if len(prediction_buffer) >= 2:
-            final_pred = max(set(prediction_buffer), key=prediction_buffer.count)
+            print(f"[{pred.upper()}] conf={confidence:.0%} time={inference_time:.2f}s")
             
-            if final_pred == "on" and led_state != "on":
+            # Update display
+            txt_confidence.set_text(f"Heard: '{pred.upper()}' (confidence: {confidence:.0%})")
+            txt_buffer.set_text("")
+            
+            # INSTANT LED SWITCH
+            if pred == "on" and led_state != "on":
                 led_state = "on"
                 circle.set_color('yellow')
-                txt_status.set_text("LED: ON")
-                txt_status.set_color('green')
-                avg_time = np.mean(inference_times[-5:])
-                print(f"💡 LED ON (conf: {confidence:.3f}, time: {avg_time:.2f}s)")
-                prediction_buffer.clear()
+                txt_status.set_text("LED: ON 💡")
+                txt_status.set_color('lime')
+                print(f"\n{'='*70}")
+                print(f"💡💡💡 LED TURNED ON! 💡💡💡")
+                print(f"{'='*70}\n")
                 
-            elif final_pred == "off" and led_state != "off":
+            elif pred == "off" and led_state != "off":
                 led_state = "off"
-                circle.set_color('gray')
+                circle.set_color('darkgray')
                 txt_status.set_text("LED: OFF")
                 txt_status.set_color('red')
-                avg_time = np.mean(inference_times[-5:])
-                print(f"💤 LED OFF (conf: {1-confidence:.3f}, time: {avg_time:.2f}s)")
-                prediction_buffer.clear()
+                print(f"\n{'='*70}")
+                print(f"⚫ LED TURNED OFF")
+                print(f"{'='*70}\n")
         
-        if pred in ["on", "off"]:
-            prob_on = confidence if pred == "on" else 1 - confidence
-            txt_confidence.set_text(f"Confidence: {prob_on:.2%} | Time: {inference_time:.2f}s")
-            print(f"🎤 '{pred}' (conf={prob_on:.2%}, time={inference_time:.2f}s)")
         elif pred == "uncertain":
-            print(f"❓ Uncertain (prob={confidence:.3f})")
-        else:
-            print("🤫 Silence")
+            print(f"[UNCERTAIN] conf={confidence:.0%}")
+            txt_confidence.set_text(f"Uncertain (confidence: {confidence:.0%})")
+            txt_buffer.set_text("")
+        
+        else:  # silence - LESS CHATTY
+            # Don't print every silence, just update display
+            txt_confidence.set_text("🎤 Ready...")
+            txt_buffer.set_text("")
         
         fig.canvas.draw()
         fig.canvas.flush_events()
+        
+        # Shorter wait for faster response
         time.sleep(0.3)
 
 except KeyboardInterrupt:
     avg_inference = np.mean(inference_times)
     print(f"\n\n📊 Performance Stats:")
     print(f"   Average inference time: {avg_inference:.2f}s")
-    print(f"   CPU handled it perfectly! 💪")
+    print(f"   Model type: SVM with MFCC features")
+    print(f"   Feature dimensions: {X_train.shape[1]}")
     print("\n👋 Shutting down...")
     plt.close()
