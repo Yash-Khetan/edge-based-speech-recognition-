@@ -10,39 +10,32 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import cross_val_score
 import joblib
 
-print("🚀 SVM Voice-Controlled LED ")
+print("🚀 SVM Voice-Controlled LED with Numbers!")
 print("="*60)
 
 # === Configuration ===
-SR = 22050  # Lower sample rate = faster processing
+SR = 22050
 DURATION = 1.5
-N_MFCC = 13  # Standard for speech recognition
+N_MFCC = 13
 
 # === Feature Extraction ===
 def extract_features(file_path):
     """Extract MFCC features from audio file"""
     try:
-        # Load audio
         y, sr = librosa.load(file_path, sr=SR, duration=DURATION)
-        
-        # Remove silence
         y_trimmed, _ = librosa.effects.trim(y, top_db=20)
         
-        if len(y_trimmed) < sr * 0.2:  # Too short
+        if len(y_trimmed) < sr * 0.2:
             return None
         
-        # Extract MFCCs (Mel-frequency cepstral coefficients)
         mfcc = librosa.feature.mfcc(y=y_trimmed, sr=sr, n_mfcc=N_MFCC)
         
-        # Statistical features: mean, std, min, max
         mfcc_mean = np.mean(mfcc, axis=1)
         mfcc_std = np.std(mfcc, axis=1)
         mfcc_min = np.min(mfcc, axis=1)
         mfcc_max = np.max(mfcc, axis=1)
         
-        # Combine into feature vector
         features = np.concatenate([mfcc_mean, mfcc_std, mfcc_min, mfcc_max])
-        
         return features
         
     except Exception as e:
@@ -50,25 +43,21 @@ def extract_features(file_path):
         return None
 
 def extract_features_from_audio(audio_data, sr):
-    "Extract features from live audio (numpy array)"
+    """Extract features from live audio"""
     try:
-        # Remove silence
         y_trimmed, _ = librosa.effects.trim(audio_data, top_db=20)
         
         if len(y_trimmed) < sr * 0.2:
             return None
         
-        # Extract MFCCs
         mfcc = librosa.feature.mfcc(y=y_trimmed, sr=sr, n_mfcc=N_MFCC)
         
-        # Statistical features
         mfcc_mean = np.mean(mfcc, axis=1)
         mfcc_std = np.std(mfcc, axis=1)
         mfcc_min = np.min(mfcc, axis=1)
         mfcc_max = np.max(mfcc, axis=1)
         
         features = np.concatenate([mfcc_mean, mfcc_std, mfcc_min, mfcc_max])
-        
         return features
         
     except Exception as e:
@@ -77,42 +66,41 @@ def extract_features_from_audio(audio_data, sr):
 
 # === Load Training Data ===
 def load_training_data():
-    "Load and extract features from training files"
+    """Load and extract features from training files"""
     X_train = []
     y_train = []
     
-    print("\n Loading training data...")
+    # Map: folder name -> class label
+    commands = {
+        'on': 0,
+        'off': 1,
+        'one': 2,
+        'two': 3,
+        'three': 4
+    }
     
-    # Load 'on' samples
-    on_path = "./recordings/on"
-    on_count = 0
-    if os.path.exists(on_path):
-        for file in os.listdir(on_path):
-            if file.endswith(".wav"):
-                features = extract_features(os.path.join(on_path, file))
-                if features is not None:
-                    X_train.append(features)
-                    y_train.append(1)
-                    on_count += 1
+    print("\n📂 Loading training data...")
     
-    # Load 'off' samples
-    off_path = "./recordings/off"
-    off_count = 0
-    if os.path.exists(off_path):
-        for file in os.listdir(off_path):
-            if file.endswith(".wav"):
-                features = extract_features(os.path.join(off_path, file))
-                if features is not None:
-                    X_train.append(features)
-                    y_train.append(0)
-                    off_count += 1
+    for command, label in commands.items():
+        folder_path = f"./recordings/{command}"
+        count = 0
+        
+        if os.path.exists(folder_path):
+            for file in os.listdir(folder_path):
+                if file.endswith(".wav"):
+                    features = extract_features(os.path.join(folder_path, file))
+                    if features is not None:
+                        X_train.append(features)
+                        y_train.append(label)
+                        count += 1
+            print(f"✅ Loaded {count} '{command}' samples")
+        else:
+            print(f"⚠️ Folder './recordings/{command}' not found - skipping")
     
-    print(f"Loaded {on_count} 'on' samples")
-    print(f"Loaded {off_count} 'off' samples")
-    print(f"Total: {len(X_train)} samples")
+    print(f"📊 Total: {len(X_train)} samples")
     
     if len(X_train) < 4:
-        print("\n ERROR: Need at least 4 total samples (2 per word minimum)")
+        print("\n⚠️ ERROR: Need at least 4 total samples")
         return None, None
     
     X_train = np.array(X_train)
@@ -123,34 +111,30 @@ def load_training_data():
 # === Train SVM Model ===
 def train_svm(X_train, y_train):
     """Train SVM classifier"""
-    print("\n Training SVM model...")
+    print("\n🧠 Training SVM model...")
     start_time = time.time()
     
-    # Normalize features
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X_train)
     
-    # Train SVM with RBF kernel
     model = SVC(
         kernel='rbf',
         C=10,
         gamma='scale',
-        probability=True  # Enable probability estimates
+        probability=True,
+        decision_function_shape='ovr'  # One-vs-rest for multi-class
     )
     model.fit(X_scaled, y_train)
     
     train_time = time.time() - start_time
     
-    # Cross-validation score
     if len(X_train) >= 5:
         cv_scores = cross_val_score(model, X_scaled, y_train, cv=min(3, len(X_train)//2))
-        print(f" Training completed in {train_time:.2f} seconds")
-        print(f" Cross-validation accuracy: {np.mean(cv_scores):.1%} (+/- {np.std(cv_scores):.1%})")
+        print(f"✅ Training completed in {train_time:.2f} seconds")
+        print(f"📊 Cross-validation accuracy: {np.mean(cv_scores):.1%} (+/- {np.std(cv_scores):.1%})")
     else:
-        print(f" Training completed in {train_time:.2f} seconds")
-        print(f" Too few samples for cross-validation")
+        print(f"✅ Training completed in {train_time:.2f} seconds")
     
-    # Training accuracy
     train_accuracy = model.score(X_scaled, y_train)
     print(f"📈 Training accuracy: {train_accuracy:.1%}")
     
@@ -158,48 +142,43 @@ def train_svm(X_train, y_train):
 
 # === Voice Activity Detection ===
 def has_speech(audio, sr):
-    """Simple speech detection - LESS STRICT"""
+    """Simple speech detection"""
     rms = np.sqrt(np.mean(audio**2))
-    if rms < 0.005:  # LOWERED threshold
+    if rms < 0.005:
         return False
     
-    # Check for sustained energy - LESS STRICT
     energy = librosa.feature.rms(y=audio, frame_length=2048, hop_length=512)[0]
     high_energy_ratio = np.sum(energy > np.mean(energy) * 0.2) / len(energy)
     
-    return high_energy_ratio > 0.1  # LOWERED threshold
+    return high_energy_ratio > 0.1
 
 # === Real-time Prediction ===
 def predict_from_mic(model, scaler):
     """Record audio and predict"""
-    # Record
     recording = sd.rec(int(DURATION * SR), samplerate=SR, channels=1, dtype='float32')
     sd.wait()
     audio = np.squeeze(recording)
     
-    # Check for speech
     if not has_speech(audio, SR):
         return "silence", 0.5
     
-    # Extract features
     features = extract_features_from_audio(audio, SR)
     
     if features is None:
         return "silence", 0.5
     
-    # Normalize and predict
     features_scaled = scaler.transform([features])
     
-    # Get prediction and confidence
     prediction = model.predict(features_scaled)[0]
     probabilities = model.predict_proba(features_scaled)[0]
     confidence = np.max(probabilities)
     
-    # Uncertainty threshold - MORE LENIENT
-    if confidence < 0.5:  # LOWERED from 0.6
+    if confidence < 0.5:
         return "uncertain", confidence
     
-    return ("on" if prediction == 1 else "off"), confidence
+    # Map prediction to command
+    commands = {0: 'on', 1: 'off', 2: 'one', 3: 'two', 4: 'three'}
+    return commands.get(prediction, "unknown"), confidence
 
 # === Main Program ===
 
@@ -208,6 +187,12 @@ X_train, y_train = load_training_data()
 
 if X_train is None:
     print("\n❌ Cannot proceed without training data!")
+    print("\n📝 Expected folder structure:")
+    print("   ./recordings/on/")
+    print("   ./recordings/off/")
+    print("   ./recordings/one/")
+    print("   ./recordings/two/")
+    print("   ./recordings/three/")
     exit(1)
 
 print(f"\n📊 Feature vector size: {X_train.shape[1]} dimensions")
@@ -216,7 +201,7 @@ print(f"\n📊 Feature vector size: {X_train.shape[1]} dimensions")
 model, scaler = train_svm(X_train, y_train)
 
 # === Visualization Setup ===
-fig, ax = plt.subplots(figsize=(10, 7))
+fig, ax = plt.subplots(figsize=(11, 8))
 ax.set_xlim(0, 1)
 ax.set_ylim(0, 1)
 ax.axis('off')
@@ -226,23 +211,43 @@ ax.add_patch(circle)
 
 txt_status = ax.text(0.5, 0.25, "LED: OFF", ha='center', fontsize=28, weight='bold', color='red')
 txt_confidence = ax.text(0.5, 0.15, "", ha='center', fontsize=14, color='blue')
-txt_buffer = ax.text(0.5, 0.08, "", ha='center', fontsize=12, color='green')
-txt_info = ax.text(0.5, 0.02, f"SVM Model | SR: {SR}Hz", 
+txt_command = ax.text(0.5, 0.08, "", ha='center', fontsize=12, color='green')
+txt_info = ax.text(0.5, 0.02, f"SVM Model | 5 Commands: ON/OFF/1/2/3", 
                    ha='center', fontsize=10, color='gray')
 
 plt.ion()
 plt.show()
 
 led_state = "off"
-# NO BUFFER - INSTANT RESPONSE
+
+# LED color mapping
+LED_COLORS = {
+    'on': 'yellow',
+    'off': 'darkgray',
+    'one': 'red',
+    'two': 'blue',
+    'three': 'lime'
+}
+
+LED_LABELS = {
+    'on': 'LED: ON 💡',
+    'off': 'LED: OFF',
+    'one': 'LED: ONE (Red) 🔴',
+    'two': 'LED: TWO (Blue) 🔵',
+    'three': 'LED: THREE (Green) 🟢'
+}
 
 print("\n" + "="*70)
-print("🎙️  SVM VOICE-CONTROLLED LED - READY!")
+print("🎙️  MULTI-COMMAND VOICE-CONTROLLED LED!")
 print("="*70)
-print("✅ Model trained with SVM ")
-print("🎤 Speak clearly: 'ON' or 'OFF'")
-print("⚡ INSTANT MODE - No buffering!")
-print("🔊 Make sure your microphone is working!")
+print("✅ Model trained with 5 commands")
+print("🎤 Available commands:")
+print("   'ON'    → Yellow LED 💛")
+print("   'OFF'   → Gray LED ⚫")
+print("   'ONE'   → Red LED 🔴")
+print("   'TWO'   → Blue LED 🔵")
+print("   'THREE' → Green LED 🟢")
+print("⚡ INSTANT response - No buffering!")
 print("="*70 + "\n")
 
 try:
@@ -256,54 +261,56 @@ try:
         inference_time = time.time() - start
         inference_times.append(inference_time)
         
-        # Handle prediction - INSTANT, NO BUFFER
-        if pred in ["on", "off"]:
+        # Handle prediction
+        if pred in LED_COLORS.keys():
             print(f"[{pred.upper()}] conf={confidence:.0%} time={inference_time:.2f}s")
             
             # Update display
             txt_confidence.set_text(f"Heard: '{pred.upper()}' (confidence: {confidence:.0%})")
-            txt_buffer.set_text("")
+            txt_command.set_text(f"Last command: {pred.upper()}")
             
-            # INSTANT LED SWITCH
-            if pred == "on" and led_state != "on":
-                led_state = "on"
-                circle.set_color('yellow')
-                txt_status.set_text("LED: ON 💡")
-                txt_status.set_color('lime')
-                print(f"\n{'='*70}")
-                print(f"💡💡💡 LED TURNED ON! 💡💡💡")
-                print(f"{'='*70}\n")
+            # INSTANT LED CHANGE
+            if led_state != pred:
+                led_state = pred
+                circle.set_color(LED_COLORS[pred])
+                txt_status.set_text(LED_LABELS[pred])
                 
-            elif pred == "off" and led_state != "off":
-                led_state = "off"
-                circle.set_color('darkgray')
-                txt_status.set_text("LED: OFF")
-                txt_status.set_color('red')
+                # Color-coded status text
+                if pred == 'on':
+                    txt_status.set_color('gold')
+                elif pred == 'off':
+                    txt_status.set_color('gray')
+                elif pred == 'one':
+                    txt_status.set_color('red')
+                elif pred == 'two':
+                    txt_status.set_color('blue')
+                elif pred == 'three':
+                    txt_status.set_color('lime')
+                
                 print(f"\n{'='*70}")
-                print(f"⚫ LED TURNED OFF")
+                print(f"✨ LED CHANGED TO: {pred.upper()} ✨")
                 print(f"{'='*70}\n")
         
         elif pred == "uncertain":
             print(f"[UNCERTAIN] conf={confidence:.0%}")
             txt_confidence.set_text(f"Uncertain (confidence: {confidence:.0%})")
-            txt_buffer.set_text("")
+            txt_command.set_text("")
         
-        else:  # silence - LESS CHATTY
-            # Don't print every silence, just update display
-            txt_confidence.set_text("🎤 Ready...")
-            txt_buffer.set_text("")
+        else:  # silence
+            txt_confidence.set_text("🎤 Ready for command...")
+            txt_command.set_text("")
         
         fig.canvas.draw()
         fig.canvas.flush_events()
         
-        # Shorter wait for faster response
         time.sleep(0.3)
 
 except KeyboardInterrupt:
     avg_inference = np.mean(inference_times)
     print(f"\n\n📊 Performance Stats:")
     print(f"   Average inference time: {avg_inference:.2f}s")
-    print(f"   Model type: SVM with MFCC features")
+    print(f"   Model: SVM with MFCC features")
+    print(f"   Commands recognized: 5 (ON, OFF, ONE, TWO, THREE)")
     print(f"   Feature dimensions: {X_train.shape[1]}")
     print("\n👋 Shutting down...")
     plt.close()
