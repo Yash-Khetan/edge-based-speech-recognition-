@@ -10,7 +10,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import cross_val_score
 import joblib
 
-print("🚀 SVM Voice-Controlled LED (Simple & Fast)")
+print("🚀 SVM Voice-Controlled LED ")
 print("="*60)
 
 # === Configuration ===
@@ -50,7 +50,7 @@ def extract_features(file_path):
         return None
 
 def extract_features_from_audio(audio_data, sr):
-    """Extract features from live audio (numpy array)"""
+    "Extract features from live audio (numpy array)"
     try:
         # Remove silence
         y_trimmed, _ = librosa.effects.trim(audio_data, top_db=20)
@@ -77,11 +77,11 @@ def extract_features_from_audio(audio_data, sr):
 
 # === Load Training Data ===
 def load_training_data():
-    """Load and extract features from training files"""
+    "Load and extract features from training files"
     X_train = []
     y_train = []
     
-    print("\n📂 Loading training data...")
+    print("\n Loading training data...")
     
     # Load 'on' samples
     on_path = "./recordings/on"
@@ -107,12 +107,12 @@ def load_training_data():
                     y_train.append(0)
                     off_count += 1
     
-    print(f"✅ Loaded {on_count} 'on' samples")
-    print(f"✅ Loaded {off_count} 'off' samples")
-    print(f"📊 Total: {len(X_train)} samples")
+    print(f"Loaded {on_count} 'on' samples")
+    print(f"Loaded {off_count} 'off' samples")
+    print(f"Total: {len(X_train)} samples")
     
     if len(X_train) < 4:
-        print("\n⚠️ ERROR: Need at least 4 total samples (2 per word minimum)")
+        print("\n ERROR: Need at least 4 total samples (2 per word minimum)")
         return None, None
     
     X_train = np.array(X_train)
@@ -123,7 +123,7 @@ def load_training_data():
 # === Train SVM Model ===
 def train_svm(X_train, y_train):
     """Train SVM classifier"""
-    print("\n🧠 Training SVM model...")
+    print("\n Training SVM model...")
     start_time = time.time()
     
     # Normalize features
@@ -144,11 +144,11 @@ def train_svm(X_train, y_train):
     # Cross-validation score
     if len(X_train) >= 5:
         cv_scores = cross_val_score(model, X_scaled, y_train, cv=min(3, len(X_train)//2))
-        print(f"✅ Training completed in {train_time:.2f} seconds")
-        print(f"📊 Cross-validation accuracy: {np.mean(cv_scores):.1%} (+/- {np.std(cv_scores):.1%})")
+        print(f" Training completed in {train_time:.2f} seconds")
+        print(f" Cross-validation accuracy: {np.mean(cv_scores):.1%} (+/- {np.std(cv_scores):.1%})")
     else:
-        print(f"✅ Training completed in {train_time:.2f} seconds")
-        print(f"⚠️ Too few samples for cross-validation")
+        print(f" Training completed in {train_time:.2f} seconds")
+        print(f" Too few samples for cross-validation")
     
     # Training accuracy
     train_accuracy = model.score(X_scaled, y_train)
@@ -239,7 +239,7 @@ led_state = "off"
 print("\n" + "="*70)
 print("🎙️  SVM VOICE-CONTROLLED LED - READY!")
 print("="*70)
-print("✅ Model trained with SVM (super fast!)")
+print("✅ Model trained with SVM ")
 print("🎤 Speak clearly: 'ON' or 'OFF'")
 print("⚡ INSTANT MODE - No buffering!")
 print("🔊 Make sure your microphone is working!")
